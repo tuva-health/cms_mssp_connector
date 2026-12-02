@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-02
+
+This release runs medicare_cclf_connector v1.0.4 through cms_alr_connector
+v1.2.1 and still requires cms_mssp_pipeline v0.5.0 (workbook contract 1.3.0);
+the CCLF and ALR tables it reads are unchanged. This connector's own models
+are unchanged. The CCLF changes reach the Tuva Input Layer, so read them
+before upgrading.
+
+**Upgrade check:** `eligibility.race` now carries Tuva race terminology
+values. `'black'` becomes `'black or african american'`, `'other'` and
+`'hispanic'` become `'other race'`, and `'north american native'` becomes
+`'american indian or alaska native'`. Update any filter, mapping or report
+that matches the old values. `'hispanic'` has no value of its own any more.
+
+### Changed
+
+- `cms_alr_connector` moves to `v1.2.1`, which only moves its
+  `medicare_cclf_connector` pin. The harness's ALR and CCLF seeds are
+  unchanged at the new tag.
+- Through `cms_alr_connector` `v1.2.1`, `medicare_cclf_connector` moves to
+  `v1.0.4`:
+  - `eligibility.race` maps the CCLF8 and ALR race codes to Tuva race
+    terminology descriptions (see the upgrade check above). Before, every
+    beneficiary whose race was not white, asian or unknown failed Tuva's
+    `race_invalid` data quality check.
+  - Institutional `medical_claim.billing_npi` carries CCLF1
+    `CLM_BLG_PRVDR_NPI_NUM` (was null on every institutional row).
+  - Part A `diagnosis_code_1`-`25` and `diagnosis_poa_1`-`25` come from the
+    CCLF4 `'D'` (diagnosis) rows only, numbered in sequence order without
+    gaps. External cause codes (`'E'` and `'1'` rows) can no longer
+    overwrite a diagnosis that shares their sequence number, the principal
+    one included. Deliveries with only `'D'` rows and no gaps are unchanged;
+    where they differ, Tuva outputs built from Part A diagnoses, such as
+    CMS-HCC and chronic conditions, can change.
+
+### Fixed
+
+- The settlement tests compare figures in double precision on DuckDB.
+  `settlement_values_differ` cast both sides to `dbt.type_float()`, which is
+  the 4-byte REAL on DuckDB, so `assert_settlement_cross_table_identities` and
+  `assert_facts_carry_the_settlement_beside_the_projection` passed figures
+  that differ by as much as 8 in 139,200,000, far more than the one part in
+  a billion they state, and could fail two figures that agree to float
+  rounding. It now casts with `to_double`, as the models do;
+  other adapters are unchanged. The new singular test
+  `assert_settlement_values_differ_at_double_precision` fails on the old
+  macro.
+
 ## [1.1.0] - 2026-11-25
 
 This release requires cms_mssp_pipeline v0.5.0, which writes the STLMT
@@ -219,16 +267,6 @@ data_tests:
   ranked first for the performance year and counted itself `BY3`. A
   performance year then had two latest `BY3` workbooks. The new singular test
   `assert_one_latest_workbook_per_benchmark_year_label` fails on that shape.
-- The settlement tests compare figures in double precision on DuckDB.
-  `settlement_values_differ` cast both sides to `dbt.type_float()`, which is
-  the 4-byte REAL on DuckDB, so `assert_settlement_cross_table_identities` and
-  `assert_facts_carry_the_settlement_beside_the_projection` passed figures
-  that differ by as much as 8 in 139,200,000, far more than the one part in
-  a billion they state, and could fail two figures that agree to float
-  rounding. It now casts with `to_double`, as the models do;
-  other adapters are unchanged. The new singular test
-  `assert_settlement_values_differ_at_double_precision` fails on the old
-  macro.
 
 ## [1.0.1] - 2026-11-20
 
@@ -631,7 +669,8 @@ client dev and prod deployment on 2026-09-03/04.
   anything is pushed, and `release-metadata/` is git-ignored (TUVA-54).
 - README setup instructions refer to the `cms_mssp_connector` profile name.
 
-[Unreleased]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/tuva-health/cms_mssp_connector/compare/v0.3.0...v1.0.0

@@ -580,12 +580,13 @@ the raw tables this connector reads, so the two are released in pairs:
 
 | cms_mssp_connector | cms_mssp_pipeline | medicare_cclf_connector (via cms_alr_connector) |
 |---|---|---|
+| v1.1.1 | v0.5.0 | v1.0.4 (cms_alr_connector v1.2.1) |
 | v1.1.0 | v0.5.0 | v1.0.3 (cms_alr_connector v1.2.0) |
 | v1.0.1 | v0.4.0 | v1.0.2 (cms_alr_connector v1.1.1) |
 
 - `dbt-labs/dbt_utils`
-- `tuva-health/cms_alr_connector` `v1.2.0`, which brings
-  `tuva-health/medicare_cclf_connector` `v1.0.3` and Tuva Core `v1.0.0`
+- `tuva-health/cms_alr_connector` `v1.2.1`, which brings
+  `tuva-health/medicare_cclf_connector` `v1.0.4` and Tuva Core `v1.0.0`
   (`tuva-health/tuva-core`, dbt package name `the_tuva_project`). v1.1.0
   publishes the monthly enrollment flag on `enrollment.enroll_flag`, which
   `int_member_month_risk` types member-months from; v1.2.0 adds
