@@ -758,8 +758,7 @@ Releases are semver tags `vX.Y.Z` on `main`. Pushing the tag runs
 **pre-release** carrying the CHANGELOG section, the workbook contract version
 (`[tool.cms_mssp_connector] workbook_contract` in `pyproject.toml`: the
 `cms_mssp_pipeline` export the benchmark models read), the image digests, and
-the release metadata. A release stays a pre-release until a client deployment
-has validated it end to end.
+the release metadata. A maintainer then marks it the latest release.
 
 **No image is published.** Each client builds its own image (with its own dbt
 profile baked in) and pushes it to its own registry with
@@ -785,6 +784,11 @@ records what it builds to.
    binds the baked metadata with `scripts/create_release_metadata.py release
    --local-image`, rebuilds on a second runner, and creates the pre-release
    with `release-metadata-<tag>.json` and `image-digests-<tag>.json` attached.
+4. Mark the release as the latest, which also clears the pre-release flag:
+
+   ```bash
+   gh release edit vX.Y.Z --prerelease=false --latest
+   ```
 
 ### Release digests and metadata
 
@@ -811,8 +815,7 @@ snapshot are pinned, so every layer outside those three reproduces.
 
 ### Consuming a release in a client fork
 
-The whole loop, from merging the tag to the maintainer promoting the
-pre-release, and what "validated" does and does not mean, is in
+The whole loop, from merging the tag to deploying it, is in
 `cms_mssp_pipeline`'s
 [`docs/client-release-consumption.md`](https://github.com/tuva-health/cms_mssp_pipeline/blob/main/docs/client-release-consumption.md).
 A fork consumes a pipeline release and a connector release together, so pick a
