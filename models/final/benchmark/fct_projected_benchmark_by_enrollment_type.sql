@@ -21,9 +21,16 @@
     inside the BNMRK bundle and carry the bundle's own submission stamp, so
     BENCHMARK_SUBMISSION_ID selects [A] from the AEXPU BY3 workbook, [J] from
     BNMRK Table 6 and [L] from BNMRK Table 1 out of one delivery rather than
-    mixing March's benchmark with June's national expenditures. That property is
-    upstream's, not this model's; assert_annual_expenditures_share_the_benchmark_delivery
-    checks it rather than assuming it.
+    mixing March's benchmark with June's national expenditures. The final
+    benchmark is the exception: CMS ships it as the BNMRK workbook alone, with
+    no AEXPU. A delivery without an AEXPU BY3 workbook of its own takes [A]
+    from the latest one delivered before it for the same ACO and performance
+    year (submission stamps sort in delivery order), so the final pairs with
+    June's national expenditures, the newest CMS published, and
+    ANNUAL_EXPENDITURE_SUBMISSION_ID names the workbook used. A delivery that
+    has its own AEXPU still reads only that one.
+    assert_annual_expenditures_share_the_benchmark_delivery warns when a
+    delivery has no AEXPU BY3 workbook at or before it.
 
     No row is ever dropped for a missing input. The March delivery ships no
     Table 6, so [J] is absent and [K], [M] and everything downstream of them
@@ -193,6 +200,34 @@ national_base as (
         from national_base_candidates
     ) as ranked
     where COLUMN_RANK = 1
+
+),
+
+national_base_submission as (
+
+    {#- The AEXPU delivery each benchmark delivery reads [A] from: its own when
+        it has one, else the latest earlier one (the final benchmark ships no
+        AEXPU). -#}
+    select
+        benchmark.ACO_ID                    as ACO_ID,
+        benchmark.PERFORMANCE_YEAR          as PERFORMANCE_YEAR,
+        benchmark.BENCHMARK_SUBMISSION_ID   as BENCHMARK_SUBMISSION_ID,
+        max(annual.SUBMISSION_ID)           as ANNUAL_SUBMISSION_ID
+    from (
+        select distinct ACO_ID, PERFORMANCE_YEAR, BENCHMARK_SUBMISSION_ID
+        from spine
+    ) as benchmark
+    inner join (
+        select distinct ACO_ID, PERFORMANCE_YEAR, SUBMISSION_ID
+        from national_base
+    ) as annual
+        on annual.ACO_ID = benchmark.ACO_ID
+       and annual.PERFORMANCE_YEAR = benchmark.PERFORMANCE_YEAR
+       and annual.SUBMISSION_ID <= benchmark.BENCHMARK_SUBMISSION_ID
+    group by
+        benchmark.ACO_ID,
+        benchmark.PERFORMANCE_YEAR,
+        benchmark.BENCHMARK_SUBMISSION_ID
 
 ),
 
@@ -389,10 +424,15 @@ inputs as (
 
     from spine
 
+    left join national_base_submission
+        on spine.ACO_ID = national_base_submission.ACO_ID
+       and spine.PERFORMANCE_YEAR = national_base_submission.PERFORMANCE_YEAR
+       and spine.BENCHMARK_SUBMISSION_ID = national_base_submission.BENCHMARK_SUBMISSION_ID
+
     left join national_base
         on spine.ACO_ID = national_base.ACO_ID
        and spine.PERFORMANCE_YEAR = national_base.PERFORMANCE_YEAR
-       and spine.BENCHMARK_SUBMISSION_ID = national_base.SUBMISSION_ID
+       and national_base_submission.ANNUAL_SUBMISSION_ID = national_base.SUBMISSION_ID
        and spine.ENROLLMENT_TYPE = national_base.ENROLLMENT_TYPE
 
     left join national_current

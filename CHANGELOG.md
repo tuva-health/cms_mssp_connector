@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `fct_projected_benchmark_by_enrollment_type` reads `[A]` (the AEXPU BY3
+  national assignable FFS per capita) from the latest AEXPU delivery at or
+  before the benchmark delivery when the benchmark delivery has none of its
+  own. CMS ships the final historical benchmark as the BNMRK workbook alone,
+  so every pairing with the final found no `[A]` and was `IS_CALCULABLE =
+  false`; `fct_projected_savings_current` and `fact_benchmark_aco_quarter`
+  then had no current projection once the final arrived. A delivery that
+  carries its own AEXPU still reads only that one, and
+  `ANNUAL_EXPENDITURE_SUBMISSION_ID` names the workbook used.
+  `assert_annual_expenditures_share_the_benchmark_delivery` now warns only
+  when no AEXPU BY3 workbook exists at or before a benchmark delivery.
+
 ## [1.1.1] - 2026-12-02
 
 This release runs medicare_cclf_connector v1.0.4 through cms_alr_connector
