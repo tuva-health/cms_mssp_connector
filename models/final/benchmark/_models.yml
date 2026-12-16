@@ -260,15 +260,13 @@ models:
       - name: ANNUAL_EXPENDITURE_SUBMISSION_ID
         description: >
           Delivery stamp of that AEXPU workbook. Equal to
-          `BENCHMARK_SUBMISSION_ID` by construction — it is the key `[A]` is
-          joined on — and carried anyway so a reader of one row can see which
-          workbook the figure came from without knowing that.
-
-          The equality is possible because CMS ships the AEXPU workbooks inside
-          the BNMRK bundle, so they carry its stamp. That is upstream's property
-          and `assert_annual_expenditures_share_the_benchmark_delivery` checks
-          it where it can actually be falsified, against the intermediate
-          models rather than against this column.
+          `BENCHMARK_SUBMISSION_ID` when the benchmark delivery carries its own
+          AEXPU workbooks, as the preliminary and preliminary-final bundles do.
+          The final benchmark ships as the BNMRK workbook alone, so its rows
+          read `[A]` from the latest AEXPU delivered before it and this column
+          names that earlier delivery.
+          `assert_annual_expenditures_share_the_benchmark_delivery` warns when
+          no AEXPU BY3 workbook exists at or before a benchmark delivery.
 
       - name: ACPT_PERFORMANCE_YEAR_LABEL
         description: >
@@ -1237,6 +1235,79 @@ unit_tests:
           SETTLEMENT_UPDATED_BENCHMARK: 2200
           SETTLEMENT_BENEFICIARY_PROPORTION: 0.3
           SETTLEMENT_PER_CAPITA_EXPENDITURE: 1800
+
+  - name: test_benchmark_only_delivery_reads_the_latest_earlier_aexpu
+    model: fct_projected_benchmark_by_enrollment_type
+    description: >
+      CMS ships the final historical benchmark as the BNMRK workbook alone,
+      with no AEXPU. Two benchmark deliveries for one year: B1-SUB, a full
+      bundle with its own AEXPU ([A]=100), and B2-SUB, BNMRK only. B2-SUB must
+      read [A] from B1-SUB and be calculable, with
+      ANNUAL_EXPENDITURE_SUBMISSION_ID naming B1-SUB; B1-SUB must still read
+      its own workbook.
+
+      Decoy: B3-SUB is an AEXPU workbook delivered after both benchmarks, with
+      a wrong value. A delivery never reads an AEXPU stamped later than
+      itself. Every other input is the ESRD row of
+      test_update_factors_blend_and_projected_benchmark, so both pairings come
+      to [M] = 1112.5.
+
+    given:
+
+      - input: ref('fct_settlement')
+        rows: []
+
+      - input: ref('mssp_enrollment_type')
+        rows:
+          - {ROW_LABEL_UPPER: 'ESRD', ENROLLMENT_TYPE: 'esrd', ENROLLMENT_TYPE_LABEL: 'ESRD', ENROLLMENT_TYPE_SORT: 1}
+
+      - input: ref('mssp_aco_agreement')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, MSR_TYPE: 'Variable', FIXED_MSR_RATE: null, ACO_TRACK: 'TEST TRACK', ACPT_PERFORMANCE_YEAR_LABEL: 'PY2'}
+
+      - input: ref('int_benchmark_historical')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B1-SUB', IS_LATEST_SUBMISSION: false, SECTION_CODE: 'L', BY_LABEL: 'Benchmark', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 1000}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B2-SUB', IS_LATEST_SUBMISSION: true,  SECTION_CODE: 'L', BY_LABEL: 'Benchmark', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 1000}
+
+      - input: ref('int_expenditures_annual')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B1-SUB', BENCHMARK_YEAR: 1999, BENCHMARK_YEAR_LABEL: 'BY3', METRIC: 'total_expenditures_per_capita', COLUMN_VARIANT: 'national_assignable_ffs', COLUMN_LABEL: 'National Assignable FFS 12-Month', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 100}
+          # Decoy: delivered after both benchmark deliveries.
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B3-SUB', BENCHMARK_YEAR: 1999, BENCHMARK_YEAR_LABEL: 'BY3', METRIC: 'total_expenditures_per_capita', COLUMN_VARIANT: 'national_assignable_ffs', COLUMN_LABEL: 'National Assignable FFS 12-Month', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: -1}
+
+      - input: ref('int_benchmark_acpt')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B1-SUB', SECTION_CODE: 'F', PY_LABEL: 'PY2', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 1.0625}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, SUBMISSION_ID: 'B2-SUB', SECTION_CODE: 'F', PY_LABEL: 'PY2', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 1.0625}
+
+      - input: ref('int_expenditures_regional')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', SUBMISSION_ID: 'Q-SUB', METRIC: 'regional_expenditure', PERIOD_TYPE: 'benchmark_year_3', IS_LATEST_QUARTER: false, ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 200}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', SUBMISSION_ID: 'Q-SUB', METRIC: 'regional_expenditure', PERIOD_TYPE: 'quarter', IS_LATEST_QUARTER: true, ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 220}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', SUBMISSION_ID: 'Q-SUB', METRIC: 'national_weight', PERIOD_TYPE: 'quarter', IS_LATEST_QUARTER: true, ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 0.25}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', SUBMISSION_ID: 'Q-SUB', METRIC: 'regional_weight', PERIOD_TYPE: 'quarter', IS_LATEST_QUARTER: true, ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 0.75}
+
+      - input: ref('int_expenditures_quarterly')
+        rows:
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', QUARTER_NUM: 1, SUBMISSION_ID: 'Q-SUB', IS_LATEST_SUBMISSION: true, METRIC: 'total_expenditures_per_capita', COLUMN_VARIANT: 'national_assignable_ffs', COLUMN_LABEL: 'National Assignable FFS 12-Month', ENROLLMENT_TYPE: 'esrd', VALUE_NUMERIC: 125}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', QUARTER_NUM: 1, SUBMISSION_ID: 'Q-SUB', IS_LATEST_SUBMISSION: true, METRIC: 'person_years', COLUMN_VARIANT: 'aco_specific', COLUMN_LABEL: 'ACO-Specific', ENROLLMENT_TYPE: 'esrd',  VALUE_NUMERIC: 30}
+          - {ACO_ID: 'TEST-ACO', PERFORMANCE_YEAR: 2000, PERIOD: '2000Q1', QUARTER_NUM: 1, SUBMISSION_ID: 'Q-SUB', IS_LATEST_SUBMISSION: true, METRIC: 'person_years', COLUMN_VARIANT: 'aco_specific', COLUMN_LABEL: 'ACO-Specific', ENROLLMENT_TYPE: 'total', VALUE_NUMERIC: 200}
+
+    expect:
+      rows:
+        - BENCHMARK_SUBMISSION_ID: 'B1-SUB'
+          ANNUAL_EXPENDITURE_SUBMISSION_ID: 'B1-SUB'
+          IS_LATEST_BENCHMARK_SUBMISSION: false
+          NATIONAL_BASE_EXPENDITURE_PER_CAPITA: 100
+          PROJECTED_UPDATED_BENCHMARK_EXPENDITURE: 1112.5
+          IS_CALCULABLE: true
+        - BENCHMARK_SUBMISSION_ID: 'B2-SUB'
+          ANNUAL_EXPENDITURE_SUBMISSION_ID: 'B1-SUB'
+          IS_LATEST_BENCHMARK_SUBMISSION: true
+          NATIONAL_BASE_EXPENDITURE_PER_CAPITA: 100
+          PROJECTED_UPDATED_BENCHMARK_EXPENDITURE: 1112.5
+          IS_CALCULABLE: true
 
   - name: test_mean_benchmark_savings_and_verdicts
     model: fct_projected_savings
