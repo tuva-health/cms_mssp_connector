@@ -23,7 +23,7 @@ from pathlib import Path
 
 try:
     import tomllib
-except ModuleNotFoundError:  # Python 3.10, the project floor
+except ModuleNotFoundError:  # a runner python3 older than 3.11
     tomllib = None
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]

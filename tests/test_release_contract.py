@@ -54,11 +54,11 @@ class ReleaseContractTests(unittest.TestCase):
             dev_manifest = Path(directory) / "dev-manifest.json"
             prod_manifest = Path(directory) / "prod-manifest.json"
             dev_manifest.write_text(
-                '{"metadata":{"dbt_version":"1.11.14"},"target":"dev"}\n',
+                '{"metadata":{"dbt_version":"1.11.17"},"target":"dev"}\n',
                 encoding="ascii",
             )
             prod_manifest.write_text(
-                '{"metadata":{"dbt_version":"1.11.14"},"target":"prod"}\n',
+                '{"metadata":{"dbt_version":"1.11.17"},"target":"prod"}\n',
                 encoding="ascii",
             )
             manifest_sha256 = {
@@ -200,7 +200,7 @@ class ReleaseContractTests(unittest.TestCase):
         runtime = dockerfile.split("FROM python:", 2)[-1]
         self.assertNotIn("COPY --from=uv", runtime)
         self.assertNotIn("apt-get install", runtime)
-        self.assertIn("rm -rf /usr/local/lib/python3.10/site-packages/pip", runtime)
+        self.assertIn("rm -rf /usr/local/lib/python3.11/site-packages/pip", runtime)
         self.assertIn("COPY --from=build /app/.venv /app/.venv", runtime)
         self.assertIn(
             "COPY --from=build /app/dbt_packages /app/dbt_packages",
@@ -634,7 +634,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_release_notes_record_digests_and_send_clients_to_the_conformance_check(self) -> None:
         # release_notes.py reads pyproject.toml with tomllib (3.11+); the release
-        # workflow runs it with the runner's python3, so do the same on a 3.10 venv.
+        # workflow runs it with the runner's python3, so do the same here.
         candidates = [sys.executable] if sys.version_info >= (3, 11) else []
         candidates += ["python3.13", "python3.12", "python3.11", "/usr/bin/python3"]
         python = next(
