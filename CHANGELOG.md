@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the project needs Python 3.11 or newer (`requires-python`
+  and `.python-version`), and the image is built on a digest-pinned
+  `python:3.11.18-slim-bookworm` with the Debian snapshot moved to
+  2026-11-24 to match it; `git` stays at `1:2.39.5-0+deb12u3`. A client fork
+  that builds its image from this Dockerfile needs no change; one that runs
+  `uv sync` on Python 3.10 must move to 3.11.
+- Security updates to the locked Python dependencies. `dbt-core` moves to
+  1.11.17 and `dbt-snowflake` to 1.12.6, which brings
+  `snowflake-connector-python` 5.4.0 (from 4.7.2). The 5.x driver no longer
+  installs `filelock`, `keyring`, `boto3` or `pyjwt`, so those leave the
+  lock. `certifi`, `msgpack`, `opentelemetry-api`, `sqlparse` and `urllib3`
+  move to patched releases. `requirements.txt` carries the same pins.
+
 ## [1.1.1] - 2026-12-02
 
 This release runs medicare_cclf_connector v1.0.4 through cms_alr_connector

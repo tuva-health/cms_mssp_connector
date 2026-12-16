@@ -33,10 +33,10 @@ class DependencyContractTests(unittest.TestCase):
     def test_fixed_runtime_packages_remain_pinned(self) -> None:
         pyproject = (REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         fixed_packages = {
-            "dbt-core": "1.11.14",
+            "dbt-core": "1.11.17",
             "dbt-duckdb": "1.10.1",
             "duckdb": "1.4.3",
-            "dbt-snowflake": "1.10.7",
+            "dbt-snowflake": "1.12.6",
         }
 
         for package, version in fixed_packages.items():

@@ -196,7 +196,7 @@ def valid_manifest() -> dict:
         nodes[f"model.the_tuva_project.{name}"] = model(
             "the_tuva_project", name, "input_layer", [dependency]
         )
-    return {"metadata": {"dbt_version": "1.11.14"}, "nodes": nodes}
+    return {"metadata": {"dbt_version": "1.11.17"}, "nodes": nodes}
 
 
 class ManifestContractTests(unittest.TestCase):

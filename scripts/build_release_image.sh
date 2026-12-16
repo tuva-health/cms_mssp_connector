@@ -41,8 +41,8 @@ for tool in aws docker python3; do
 done
 # The digest-binding step needs the locked interpreter; check it before anything
 # is pushed under an immutable tag that could not be re-pushed.
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null \
-  || fail 'python3 must be 3.10 or newer: run this script via uv run --frozen'
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null \
+  || fail 'python3 must be 3.11 or newer: run this script via uv run --frozen'
 
 case "$repository" in
   */*) ;;
