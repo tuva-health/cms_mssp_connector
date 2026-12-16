@@ -1,5 +1,5 @@
 FROM ghcr.io/astral-sh/uv:0.10.9@sha256:10902f58a1606787602f303954cea099626a4adb02acbac4c69920fe9d278f82 AS uv
-FROM python:3.10.21-slim-bookworm@sha256:7ed92b32353e8d8bd865b5ba811e0315d3999c3b57b1c2df2b504a359d4a1707 AS build
+FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS build
 
 ARG SOURCE_COMMIT
 ARG RELEASE_ID
@@ -19,8 +19,8 @@ ENV DBT_PROFILES_DIR=/app/config \
 WORKDIR /app
 COPY --from=uv /uv /uvx /bin/
 RUN printf '%s\n' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260814T000000Z bookworm main' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260814T000000Z bookworm-security main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261124T000000Z bookworm main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261124T000000Z bookworm-security main' \
       > /etc/apt/sources.list.d/snapshot.list \
     && rm -f /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
@@ -56,7 +56,7 @@ RUN SNOWFLAKE_ACCOUNT=build-verification \
       --release-id "$RELEASE_ID" \
       --output target/release-metadata.json
 
-FROM python:3.10.21-slim-bookworm@sha256:7ed92b32353e8d8bd865b5ba811e0315d3999c3b57b1c2df2b504a359d4a1707
+FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
 
 ARG SOURCE_COMMIT
 ARG RELEASE_ID
@@ -71,12 +71,12 @@ ENV DBT_PROFILES_DIR=/app/config \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-RUN rm -rf /usr/local/lib/python3.10/site-packages/pip \
-      /usr/local/lib/python3.10/site-packages/pip-*.dist-info \
-      /usr/local/lib/python3.10/ensurepip \
+RUN rm -rf /usr/local/lib/python3.11/site-packages/pip \
+      /usr/local/lib/python3.11/site-packages/pip-*.dist-info \
+      /usr/local/lib/python3.11/ensurepip \
       /usr/local/bin/pip \
       /usr/local/bin/pip3 \
-      /usr/local/bin/pip3.10 \
+      /usr/local/bin/pip3.11 \
     && useradd --create-home --uid 10001 dbt
 COPY --from=build /app/.venv /app/.venv
 COPY --from=build /app/dbt_packages /app/dbt_packages
