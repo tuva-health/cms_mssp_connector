@@ -9,7 +9,7 @@ packages:
   # classifies the PY2027 initial assignment ALR (HALR.<ACO>.Y<yyyy>). Replace
   # with that connector's next release tag before this merges.
   - git: "https://github.com/tuva-health/cms_alr_connector.git"
-    revision: "e5013df3cb2f1e9b684d0b1b6616464d8b37128c"
+    revision: "c07a5e1744e06dd5af7a7a38aa3ea2c24c197e6f"
   # The Tuva semantic layer is a separate package in Tuva 1.0 (dbt package
   # name semantic_layer). fact_member_month_benchmark reads its
   # semantic_layer__fact_member_months. Its README asks the root project to
