@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The PY2027 initial assignment list report is recognised. From PY2027 CMS
+  names the ALR table CSVs `HALR.<ACO>.Y<yyyy>_1-<n>.csv` and ships them in
+  a plain `Y<yyyy>_ALR/` folder of the HASSGN bundle. `cms_alr_connector`
+  moves to the release that classifies that name as the performance year's
+  initial assignment, and the ALR fixtures in
+  `integration_tests/seeds/alr_cclf/` are copied again from it: they add one
+  such delivery. Loading the folder needs the cms_mssp_pipeline release that
+  reads it. No model in this connector changes: `int_member_month_risk`
+  already leaves an initial assignment's months unpinned.
 - **Breaking:** the project needs Python 3.11 or newer (`requires-python`
   and `.python-version`), and the image is built on a digest-pinned
   `python:3.11.18-slim-bookworm` with the Debian snapshot moved to
