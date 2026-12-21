@@ -2,7 +2,7 @@ version: 2
 
 # Copied from cms_alr_connector integration_tests/seeds/: every CSV beside
 # this file unchanged, and these seed configs unchanged apart from this
-# comment, at the pinned tag v1.2.1. They are the synthetic ALR + CCLF
+# comment, at the pinned tag v1.3.0. They are the synthetic ALR + CCLF
 # fixtures the connector this project pins was released with (see integration_tests/README.md). Generated
 # outside the repo by cclf-synth, never hand-edited; copy them again when the
 # cms_alr_connector pin moves. CI loads these into the raw schema
