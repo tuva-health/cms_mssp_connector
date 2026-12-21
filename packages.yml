@@ -1,15 +1,12 @@
 packages:
   - package: dbt-labs/dbt_utils
     version: [">=0.9.2"]
-  # cms_alr_connector v1.2.1 brings medicare_cclf_connector v1.0.4 and Tuva
+  # cms_alr_connector v1.3.0 brings medicare_cclf_connector v1.0.4 and Tuva
   # Core v1.0.0 (tuva-health/tuva-core, dbt package name the_tuva_project)
   # transitively. Every pin below is a release tag; bump them deliberately and
   # together.
-  # TEMPORARY, not for merge: the unreleased cms_alr_connector commit that
-  # classifies the PY2027 initial assignment ALR (HALR.<ACO>.Y<yyyy>). Replace
-  # with that connector's next release tag before this merges.
   - git: "https://github.com/tuva-health/cms_alr_connector.git"
-    revision: "c07a5e1744e06dd5af7a7a38aa3ea2c24c197e6f"
+    revision: "v1.3.0"
   # The Tuva semantic layer is a separate package in Tuva 1.0 (dbt package
   # name semantic_layer). fact_member_month_benchmark reads its
   # semantic_layer__fact_member_months. Its README asks the root project to

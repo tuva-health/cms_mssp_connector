@@ -4,7 +4,7 @@ packages:
     version: 1.4.1
   - git: https://github.com/tuva-health/cms_alr_connector.git
     name: cms_aalr_connector
-    revision: c07a5e1744e06dd5af7a7a38aa3ea2c24c197e6f
+    revision: 787a8638a630cd1d983f1da9ec197ccd4acbfaa7
   - git: https://github.com/tuva-health/tuva-core.git
     name: the_tuva_project
     revision: 131d12a5225282563917b76af92718b555c24d4d
@@ -32,4 +32,4 @@ packages:
   - git: https://github.com/tuva-health/medicare_cclf_connector.git
     name: medicare_cclf_connector
     revision: 227a48826495f1c9ed6170b3a1106dc679186d32
-sha1_hash: 1eeed53adf0bcae28a8b8be9dc9b4a90db7ff742
+sha1_hash: a98fef20b50dc123945761b47aaf70a106368b80

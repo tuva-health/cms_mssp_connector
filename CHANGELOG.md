@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
+This release reads the PY2027 initial assignment list report through
+cms_alr_connector v1.3.0 and requires cms_mssp_pipeline v0.6.0, which loads
+it (workbook contract 1.3.0, unchanged). medicare_cclf_connector stays at
+v1.0.4. Release the two together.
+
 ### Changed
 
 - The PY2027 initial assignment list report is recognised. From PY2027 CMS
   names the ALR table CSVs `HALR.<ACO>.Y<yyyy>_1-<n>.csv` and ships them in
   a plain `Y<yyyy>_ALR/` folder of the HASSGN bundle. `cms_alr_connector`
-  moves to the release that classifies that name as the performance year's
+  moves to `v1.3.0`, which classifies that name as the performance year's
   initial assignment, and the ALR fixtures in
   `integration_tests/seeds/alr_cclf/` are copied again from it: they add one
   such delivery. Loading the folder needs the cms_mssp_pipeline release that
@@ -707,7 +714,8 @@ client dev and prod deployment on 2026-09-03/04.
   anything is pushed, and `release-metadata/` is git-ignored (TUVA-54).
 - README setup instructions refer to the `cms_mssp_connector` profile name.
 
-[Unreleased]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/tuva-health/cms_mssp_connector/compare/v1.0.0...v1.0.1
