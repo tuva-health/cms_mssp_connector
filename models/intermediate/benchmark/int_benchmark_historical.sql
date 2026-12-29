@@ -36,10 +36,7 @@ ranked as (
 
     select
         source.*,
-        dense_rank() over (
-            partition by source.ACO_ID, source.PERFORMANCE_YEAR
-            order by source.FILE_DATE desc nulls last, source.SUBMISSION_ID desc, source.FILE_PATH desc
-        ) as SUBMISSION_RANK
+        {{ benchmark_submission_rank(['ACO_ID', 'PERFORMANCE_YEAR']) }} as SUBMISSION_RANK
     from source
 
 )
@@ -56,23 +53,7 @@ select
     ranked.SECTION_LABEL                                as SECTION_LABEL,
     ranked.ROW_LABEL                                    as ROW_LABEL,
 
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE,
-        case when ranked.ROW_LABEL = ranked.SECTION_LABEL then 'total' end,
-        'unmapped'
-    )                                                   as ENROLLMENT_TYPE,
-
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE_LABEL,
-        case when ranked.ROW_LABEL = ranked.SECTION_LABEL then 'Total' end,
-        'Unmapped'
-    )                                                   as ENROLLMENT_TYPE_LABEL,
-
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE_SORT,
-        case when ranked.ROW_LABEL = ranked.SECTION_LABEL then 9 end,
-        99
-    )                                                   as ENROLLMENT_TYPE_SORT,
+{{ benchmark_enrollment_type_columns('ranked', 'enrollment_type') }},
 
     ranked.COLUMN_LABEL                                 as BY_LABEL,
     ranked.VALUE_TEXT                                   as VALUE_TEXT,

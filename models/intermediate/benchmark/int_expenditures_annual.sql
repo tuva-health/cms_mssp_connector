@@ -38,10 +38,7 @@ ranked as (
     select
         source.*,
 
-        dense_rank() over (
-            partition by source.ACO_ID, source.PERFORMANCE_YEAR, source.BENCHMARK_YEAR
-            order by source.FILE_DATE desc nulls last, source.SUBMISSION_ID desc, source.FILE_PATH desc
-        ) as SUBMISSION_RANK,
+        {{ benchmark_submission_rank(['ACO_ID', 'PERFORMANCE_YEAR', 'BENCHMARK_YEAR']) }} as SUBMISSION_RANK,
 
         dense_rank() over (
             partition by source.ACO_ID, source.PERFORMANCE_YEAR, source.SUBMISSION_ID
@@ -71,66 +68,17 @@ select
     ranked.SUBMISSION_RANK = 1                          as IS_LATEST_SUBMISSION,
     ranked.SECTION_LABEL                                as SECTION_LABEL,
 
-    case
-        when nullif(trim(ranked.SECTION_LABEL), '') is null
-             and upper(trim(ranked.ROW_LABEL)) = 'TOTAL ASSIGNED BENEFICIARIES'
-            then 'total_assigned_beneficiaries'
-        when nullif(trim(ranked.SECTION_LABEL), '') is null
-             and upper(trim(ranked.ROW_LABEL)) = 'NUMBER OF ACOS'
-            then 'number_of_acos'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'TOTAL EXPENDITURES BY ASSIGNED BENEFICIARY MEDICARE ENROLLMENT TYPE'
-            then 'total_expenditures_per_capita'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'PERSON YEARS BY ASSIGNED BENEFICIARY MEDICARE ENROLLMENT TYPE'
-            then 'person_years'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'COMPONENT EXPENDITURES PER ASSIGNED BENEFICIARY'
-            then 'component_expenditures_per_beneficiary'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'ADDITIONAL UTILIZATION RATES (PER 1,000 PERSON YEARS)'
-            then 'additional_utilization_rates'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'ASSIGNED BENEFICIARIES WITH NON-CLAIMS BASED PAYMENTS'
-            then 'non_claims_based_payments'
-        when upper(trim(ranked.SECTION_LABEL))
-                = 'ASSIGNED BENEFICIARIES WHO DECLINED DATA SHARING'
-            then 'declined_data_sharing'
-        else 'unmapped'
-    end                                                 as METRIC,
+    {{ expenditure_table_1_metric('ranked.SECTION_LABEL', 'ranked.ROW_LABEL') | indent(4) }}
+                                                        as METRIC,
 
     ranked.ROW_LABEL                                    as ROW_LABEL,
 
-    case
-        when upper(trim(ranked.SECTION_LABEL)) like '%ENROLLMENT TYPE%'
-        then coalesce(enrollment_type.ENROLLMENT_TYPE, 'unmapped')
-    end                                                 as ENROLLMENT_TYPE,
-
-    case
-        when upper(trim(ranked.SECTION_LABEL)) like '%ENROLLMENT TYPE%'
-        then coalesce(enrollment_type.ENROLLMENT_TYPE_LABEL, 'Unmapped')
-    end                                                 as ENROLLMENT_TYPE_LABEL,
-
-    case
-        when upper(trim(ranked.SECTION_LABEL)) like '%ENROLLMENT TYPE%'
-        then coalesce(enrollment_type.ENROLLMENT_TYPE_SORT, 99)
-    end                                                 as ENROLLMENT_TYPE_SORT,
+{{ benchmark_enrollment_type_columns('ranked', 'enrollment_type', only_enrollment_type_sections=true) }},
 
     ranked.COLUMN_LABEL                                 as COLUMN_LABEL,
 
-    {#- Table 1 heads this column 'National Assignable FFS'; Table 4 heads the
-        same comparison group 'National Assignable FFS 12-Month'. The prefix
-        match folds both, so a consumer never has to guess which spelling a
-        sheet used. -#}
-    case
-        when upper(trim(ranked.COLUMN_LABEL)) = 'ACO-SPECIFIC'
-            then 'aco_specific'
-        when upper(trim(ranked.COLUMN_LABEL)) = 'ALL MSSP ACOS'
-            then 'all_mssp_acos'
-        when upper(trim(ranked.COLUMN_LABEL)) like 'NATIONAL ASSIGNABLE FFS%'
-            then 'national_assignable_ffs'
-        else 'unmapped'
-    end                                                 as COLUMN_VARIANT,
+    {{ expenditure_table_1_column_variant('ranked.COLUMN_LABEL') | indent(4) }}
+                                                        as COLUMN_VARIANT,
 
     ranked.VALUE_TEXT                                   as VALUE_TEXT,
     ranked.VALUE_NUMERIC                                as VALUE_NUMERIC,

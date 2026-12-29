@@ -40,34 +40,26 @@ with per_enrollment_type as (
 
 ),
 
-aco_expenditure as (
+quarterly_totals as (
 
-    {#- [Q] The ACO's own total per capita expenditure for the quarter. -#}
+    {#- [Q] The ACO's own total per capita expenditure for the quarter, and
+        [S] total assigned beneficiaries, the input to the MSR schedule. -#}
     select
         ACO_ID              as ACO_ID,
         PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
         PERIOD              as PERIOD,
         SUBMISSION_ID       as SUBMISSION_ID,
-        VALUE_NUMERIC       as VALUE_NUMERIC
+        max(case when METRIC = 'total_expenditures_per_capita' and ENROLLMENT_TYPE = 'total'
+                 then VALUE_NUMERIC end)                                    as ACO_EXPENDITURE_PER_CAPITA,
+        max(case when METRIC = 'total_assigned_beneficiaries'
+                 then VALUE_NUMERIC end)                                    as ASSIGNED_BENEFICIARIES
     from {{ ref('int_expenditures_quarterly') }}
-    where METRIC = 'total_expenditures_per_capita'
-      and COLUMN_VARIANT = 'aco_specific'
-      and ENROLLMENT_TYPE = 'total'
-
-),
-
-assigned_beneficiaries as (
-
-    {#- [S] Total assigned beneficiaries, the input to the MSR schedule. -#}
-    select
-        ACO_ID              as ACO_ID,
-        PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
-        PERIOD              as PERIOD,
-        SUBMISSION_ID       as SUBMISSION_ID,
-        VALUE_NUMERIC       as VALUE_NUMERIC
-    from {{ ref('int_expenditures_quarterly') }}
-    where METRIC = 'total_assigned_beneficiaries'
-      and COLUMN_VARIANT = 'aco_specific'
+    where COLUMN_VARIANT = 'aco_specific'
+      and (
+          (METRIC = 'total_expenditures_per_capita' and ENROLLMENT_TYPE = 'total')
+          or METRIC = 'total_assigned_beneficiaries'
+      )
+    group by ACO_ID, PERFORMANCE_YEAR, PERIOD, SUBMISSION_ID, FILE_PATH
 
 ),
 
@@ -152,13 +144,13 @@ with_expenditure as (
     select
         mean_benchmark.*,
 
-        aco_expenditure.VALUE_NUMERIC                   as ACO_EXPENDITURE_PER_CAPITA,
-        assigned_beneficiaries.VALUE_NUMERIC            as ASSIGNED_BENEFICIARIES,
+        quarterly_totals.ACO_EXPENDITURE_PER_CAPITA     as ACO_EXPENDITURE_PER_CAPITA,
+        quarterly_totals.ASSIGNED_BENEFICIARIES         as ASSIGNED_BENEFICIARIES,
 
         {#- The MSR schedule is indexed by a whole beneficiary count. FLOOR,
             not CAST: rounding half-up would move a count sitting exactly on a
             band boundary into the next band. -#}
-        floor({{ to_double('assigned_beneficiaries.VALUE_NUMERIC') }})
+        floor({{ to_double('quarterly_totals.ASSIGNED_BENEFICIARIES') }})
                                                         as ASSIGNED_BENEFICIARY_COUNT,
 
         coalesce(agreement.MSR_TYPE, 'Variable')        as MSR_TYPE,
@@ -167,17 +159,11 @@ with_expenditure as (
 
     from mean_benchmark
 
-    left join aco_expenditure
-        on mean_benchmark.ACO_ID = aco_expenditure.ACO_ID
-       and mean_benchmark.PERFORMANCE_YEAR = aco_expenditure.PERFORMANCE_YEAR
-       and mean_benchmark.PERIOD = aco_expenditure.PERIOD
-       and mean_benchmark.QUARTERLY_SUBMISSION_ID = aco_expenditure.SUBMISSION_ID
-
-    left join assigned_beneficiaries
-        on mean_benchmark.ACO_ID = assigned_beneficiaries.ACO_ID
-       and mean_benchmark.PERFORMANCE_YEAR = assigned_beneficiaries.PERFORMANCE_YEAR
-       and mean_benchmark.PERIOD = assigned_beneficiaries.PERIOD
-       and mean_benchmark.QUARTERLY_SUBMISSION_ID = assigned_beneficiaries.SUBMISSION_ID
+    left join quarterly_totals
+        on mean_benchmark.ACO_ID = quarterly_totals.ACO_ID
+       and mean_benchmark.PERFORMANCE_YEAR = quarterly_totals.PERFORMANCE_YEAR
+       and mean_benchmark.PERIOD = quarterly_totals.PERIOD
+       and mean_benchmark.QUARTERLY_SUBMISSION_ID = quarterly_totals.SUBMISSION_ID
 
     left join agreement
         on mean_benchmark.ACO_ID = agreement.ACO_ID

@@ -184,32 +184,23 @@ with projections as (
 ),
 
 -- The PY half of each type's ratio: assigned, scored member-months of the
--- calendar year. The spine carries no ACO; the join below is on year alone,
--- as in fact_member_month_benchmark.
-member_months as (
+-- calendar year. Aggregated once per (year, enrollment type) so score_basis
+-- rolls up from this tiny summary instead of re-scanning int_member_month_risk.
+member_scores as (
 
     select
         {{ cast_year_or_null('substring(YEAR_MONTH, 1, 4)') }}
                                                             as PERFORMANCE_YEAR,
         ENROLLMENT_TYPE,
-        {{ to_double('RISK_SCORE') }}                       as RISK_SCORE,
-        RISK_SCORE_SOURCE
+        count(*)                                            as ASSIGNED_SCORED_MEMBER_MONTHS,
+        avg({{ to_double('RISK_SCORE') }})                  as PY_MEAN_RISK_SCORE,
+        min(RISK_SCORE_SOURCE)                              as MIN_RISK_SCORE_SOURCE,
+        max(RISK_SCORE_SOURCE)                              as MAX_RISK_SCORE_SOURCE
     from {{ ref('int_member_month_risk') }}
     where IS_ASSIGNED
       and RISK_SCORE is not null
       and ENROLLMENT_TYPE is not null
-
-),
-
-member_scores as (
-
-    select
-        PERFORMANCE_YEAR,
-        ENROLLMENT_TYPE,
-        count(*)                                            as ASSIGNED_SCORED_MEMBER_MONTHS,
-        avg(RISK_SCORE)                                     as PY_MEAN_RISK_SCORE
-    from member_months
-    group by PERFORMANCE_YEAR, ENROLLMENT_TYPE
+    group by {{ cast_year_or_null('substring(YEAR_MONTH, 1, 4)') }}, ENROLLMENT_TYPE
 
 ),
 
@@ -222,15 +213,15 @@ score_basis as (
     select
         PERFORMANCE_YEAR,
         case
-            when min(RISK_SCORE_SOURCE) = 'assignment_list_type_score'
-             and max(RISK_SCORE_SOURCE) = 'assignment_list_type_score'
+            when min(MIN_RISK_SCORE_SOURCE) = 'assignment_list_type_score'
+             and max(MAX_RISK_SCORE_SOURCE) = 'assignment_list_type_score'
                 then 'by3_year_scores'
-            when min(RISK_SCORE_SOURCE) = 'assignment_list_monthly_score'
-             and max(RISK_SCORE_SOURCE) = 'assignment_list_monthly_score'
+            when min(MIN_RISK_SCORE_SOURCE) = 'assignment_list_monthly_score'
+             and max(MAX_RISK_SCORE_SOURCE) = 'assignment_list_monthly_score'
                 then 'performance_year_scores'
             else 'mixed'
         end                                                 as PY_RISK_SCORE_BASIS
-    from member_months
+    from member_scores
     group by PERFORMANCE_YEAR
 
 ),

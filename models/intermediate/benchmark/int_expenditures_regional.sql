@@ -95,10 +95,7 @@ typed as (
             then cast(substring(upper(trim(source.COLUMN_LABEL)), 2, 1) as {{ dbt.type_int() }})
         end as QUARTER_NUM,
 
-        dense_rank() over (
-            partition by source.ACO_ID, source.PERFORMANCE_YEAR, source.PERIOD
-            order by source.FILE_DATE desc nulls last, source.SUBMISSION_ID desc, source.FILE_PATH desc
-        ) as SUBMISSION_RANK
+        {{ benchmark_submission_rank(['ACO_ID', 'PERFORMANCE_YEAR', 'PERIOD']) }} as SUBMISSION_RANK
 
     from source
 
@@ -131,23 +128,7 @@ select
     typed.METRIC                                        as METRIC,
     typed.ROW_LABEL                                     as ROW_LABEL,
 
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE,
-        case when typed.ROW_LABEL = typed.SECTION_LABEL then 'total' end,
-        'unmapped'
-    )                                                   as ENROLLMENT_TYPE,
-
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE_LABEL,
-        case when typed.ROW_LABEL = typed.SECTION_LABEL then 'Total' end,
-        'Unmapped'
-    )                                                   as ENROLLMENT_TYPE_LABEL,
-
-    coalesce(
-        enrollment_type.ENROLLMENT_TYPE_SORT,
-        case when typed.ROW_LABEL = typed.SECTION_LABEL then 9 end,
-        99
-    )                                                   as ENROLLMENT_TYPE_SORT,
+{{ benchmark_enrollment_type_columns('typed', 'enrollment_type') }},
 
     typed.COLUMN_LABEL                                  as COLUMN_LABEL,
     typed.PERIOD_TYPE                                   as PERIOD_TYPE,

@@ -137,10 +137,7 @@ ranked as (
 
     select
         spine.*,
-        dense_rank() over (
-            partition by spine.ACO_ID, spine.PERFORMANCE_YEAR
-            order by spine.FILE_DATE desc nulls last, spine.SUBMISSION_ID desc, spine.FILE_PATH desc
-        ) as SUBMISSION_RANK
+        {{ benchmark_submission_rank(['ACO_ID', 'PERFORMANCE_YEAR'], 'spine') }} as SUBMISSION_RANK
     from spine
 
 )

@@ -55,59 +55,6 @@ with population as (
 
 ),
 
--- One row per beneficiary and month of the performance year: month NN of
--- the settlement AALR is calendar month NN of the year.
-population_months as (
-
-    {%- for m in months %}
-    select
-        ACO_ID,
-        PERFORMANCE_YEAR,
-        DELIVERY_ID,
-        BENE_MBI_ID,
-        {{ m }}                                                 as MONTH_NUMBER,
-        ENROLL_FLAG_{{ '%02d' % m }}                            as ENROLL_FLAG,
-        RISK_SCORE_{{ '%02d' % m }}                             as RISK_SCORE,
-        DEM_ESRD_SCORE,
-        DEM_DIS_SCORE,
-        DEM_AGDU_SCORE,
-        DEM_AGND_SCORE
-    from population
-    {%- if not loop.last %}
-    union all
-    {%- endif %}
-    {%- endfor %}
-
-),
-
-eligible_months as (
-
-    select
-        ACO_ID,
-        PERFORMANCE_YEAR,
-        DELIVERY_ID,
-        BENE_MBI_ID,
-        {{ dbt.concat([
-            'cast(PERFORMANCE_YEAR as ' ~ dbt.type_string() ~ ')',
-            "case when MONTH_NUMBER < 10 then '0' else '' end",
-            'cast(MONTH_NUMBER as ' ~ dbt.type_string() ~ ')'
-        ]) }}                                                   as YEAR_MONTH,
-        ENROLL_FLAG,
-        {{ enroll_flag_type('ENROLL_FLAG') }}                   as ENROLLMENT_TYPE,
-        {{ to_double('RISK_SCORE') }}                           as RISK_SCORE,
-        {{ to_double(
-            'case ENROLL_FLAG
-                when 1 then DEM_ESRD_SCORE
-                when 2 then DEM_DIS_SCORE
-                when 3 then DEM_AGDU_SCORE
-                when 4 then DEM_AGND_SCORE
-            end'
-        ) }}                                                    as DEMOGRAPHIC_RISK_SCORE
-    from population_months
-    where ENROLL_FLAG in (1, 2, 3, 4)
-
-),
-
 persons as (
 
     select distinct
@@ -116,26 +63,92 @@ persons as (
 
 ),
 
+-- Resolve MBIs at beneficiary grain before unpivoting to 12 months.
 mbi_keys as (
 
-    select distinct BENE_MBI_ID from eligible_months
+    select distinct BENE_MBI_ID from population
 
 ),
 
-{{ alr_mbi_to_person() }}
+{{ alr_mbi_to_person() }},
+
+population_resolved as (
+
+    select
+        population.*,
+        mbi_resolved.PERSON_ID,
+        mbi_resolved.MBI_CROSSWALK_SOURCE
+    from population
+    left join mbi_resolved
+        on mbi_resolved.BENE_MBI_ID = population.BENE_MBI_ID
+
+),
+
+month_numbers as (
+
+    {%- for m in months %}
+    select
+        cast({{ m }} as {{ dbt.type_int() }})                   as MONTH_NUMBER,
+        cast('{{ '%02d' % m }}' as {{ dbt.type_string() }})     as MONTH_STR
+    {%- if not loop.last %}
+    union all
+    {%- endif %}
+    {%- endfor %}
+
+),
+
+-- Single-pass unpivot of the 12 monthly columns: month NN of the settlement
+-- AALR is calendar month NN of the performance year.
+population_months as (
+
+    select
+        population_resolved.ACO_ID,
+        population_resolved.PERFORMANCE_YEAR,
+        population_resolved.DELIVERY_ID,
+        population_resolved.BENE_MBI_ID,
+        population_resolved.PERSON_ID,
+        population_resolved.MBI_CROSSWALK_SOURCE,
+        month_numbers.MONTH_STR,
+        case month_numbers.MONTH_NUMBER
+            {%- for m in months %}
+            when {{ m }} then population_resolved.ENROLL_FLAG_{{ '%02d' % m }}
+            {%- endfor %}
+        end                                                     as ENROLL_FLAG,
+        case month_numbers.MONTH_NUMBER
+            {%- for m in months %}
+            when {{ m }} then population_resolved.RISK_SCORE_{{ '%02d' % m }}
+            {%- endfor %}
+        end                                                     as RISK_SCORE,
+        population_resolved.DEM_ESRD_SCORE,
+        population_resolved.DEM_DIS_SCORE,
+        population_resolved.DEM_AGDU_SCORE,
+        population_resolved.DEM_AGND_SCORE
+    from population_resolved
+    cross join month_numbers
+
+)
 
 select
-    eligible_months.ACO_ID                                      as ACO_ID,
-    eligible_months.PERFORMANCE_YEAR                            as PERFORMANCE_YEAR,
-    eligible_months.DELIVERY_ID                                 as DELIVERY_ID,
-    eligible_months.BENE_MBI_ID                                 as BENE_MBI_ID,
-    mbi_resolved.PERSON_ID                                      as PERSON_ID,
-    mbi_resolved.MBI_CROSSWALK_SOURCE                           as MBI_CROSSWALK_SOURCE,
-    eligible_months.YEAR_MONTH                                  as YEAR_MONTH,
-    eligible_months.ENROLL_FLAG                                 as ENROLL_FLAG,
-    eligible_months.ENROLLMENT_TYPE                             as ENROLLMENT_TYPE,
-    eligible_months.RISK_SCORE                                  as RISK_SCORE,
-    eligible_months.DEMOGRAPHIC_RISK_SCORE                      as DEMOGRAPHIC_RISK_SCORE
-from eligible_months
-left join mbi_resolved
-    on mbi_resolved.BENE_MBI_ID = eligible_months.BENE_MBI_ID
+    ACO_ID                                                      as ACO_ID,
+    PERFORMANCE_YEAR                                            as PERFORMANCE_YEAR,
+    DELIVERY_ID                                                 as DELIVERY_ID,
+    BENE_MBI_ID                                                 as BENE_MBI_ID,
+    PERSON_ID                                                   as PERSON_ID,
+    MBI_CROSSWALK_SOURCE                                        as MBI_CROSSWALK_SOURCE,
+    {{ dbt.concat([
+        'cast(PERFORMANCE_YEAR as ' ~ dbt.type_string() ~ ')',
+        'MONTH_STR'
+    ]) }}                                                       as YEAR_MONTH,
+    ENROLL_FLAG                                                 as ENROLL_FLAG,
+    {{ enroll_flag_type('ENROLL_FLAG') }}                       as ENROLLMENT_TYPE,
+    {{ to_double('RISK_SCORE') }}                               as RISK_SCORE,
+    {{ to_double(
+        'case ENROLL_FLAG
+            when 1 then DEM_ESRD_SCORE
+            when 2 then DEM_DIS_SCORE
+            when 3 then DEM_AGDU_SCORE
+            when 4 then DEM_AGND_SCORE
+        end'
+    ) }}                                                        as DEMOGRAPHIC_RISK_SCORE
+from population_months
+where ENROLL_FLAG in (1, 2, 3, 4)
