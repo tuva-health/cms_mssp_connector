@@ -106,30 +106,67 @@ member_risk as (
 
 -- One projection per performance year: the latest reported quarter on the
 -- latest calculable delivery. Rows arrive already filtered to that delivery.
-projection_ranked as (
-
-    select
-        ACO_ID,
-        PERFORMANCE_YEAR,
-        PERIOD,
-        QUARTER_NUM,
-        BENCHMARK_SUBMISSION_ID,
-        QUARTERLY_SUBMISSION_ID,
-        IS_AGREEMENT_DEFAULTED,
-        MEAN_PROJECTED_UPDATED_BENCHMARK_PMPM,
-        row_number() over (
-            partition by PERFORMANCE_YEAR
-            order by QUARTER_NUM desc, ACO_ID
-        )                                                   as PROJECTION_RANK
-    from {{ ref('fct_projected_savings_current') }}
-
-),
-
 projection as (
 
     select *
-    from projection_ranked
+    from (
+        select
+            ACO_ID,
+            PERFORMANCE_YEAR,
+            PERIOD,
+            QUARTER_NUM,
+            BENCHMARK_SUBMISSION_ID,
+            QUARTERLY_SUBMISSION_ID,
+            IS_AGREEMENT_DEFAULTED,
+            MEAN_PROJECTED_UPDATED_BENCHMARK_PMPM,
+            row_number() over (
+                partition by PERFORMANCE_YEAR
+                order by QUARTER_NUM desc, ACO_ID
+            )                                               as PROJECTION_RANK
+        from {{ ref('fct_projected_savings_current') }}
+    ) as ranked
     where PROJECTION_RANK = 1
+
+),
+
+-- Pre-join the tiny year-level dimensions (projection, cap factor, settlement)
+-- once per performance year rather than joining each separately onto the full
+-- member-month spine.
+year_benchmark as (
+
+    select
+        projection.ACO_ID,
+        projection.PERFORMANCE_YEAR,
+        projection.PERIOD,
+        projection.QUARTER_NUM,
+        projection.BENCHMARK_SUBMISSION_ID,
+        projection.QUARTERLY_SUBMISSION_ID,
+        projection.IS_AGREEMENT_DEFAULTED,
+        {{ to_double('projection.MEAN_PROJECTED_UPDATED_BENCHMARK_PMPM') }}
+                                                            as FLAT_BENCHMARK_PMPM,
+        cap_factors.CAP_FACTOR                              as CAP_FACTOR,
+        settled_year.ACO_ID is not null                     as IS_SETTLED,
+        settled_year.SUBMISSION_ID                          as SETTLEMENT_SUBMISSION_ID,
+        {{ to_double('settled_year.UPDATED_BENCHMARK') }} / {{ to_double(12) }}
+                                                            as SETTLEMENT_FLAT_BENCHMARK_PMPM
+        {%- for enrollment_type in settlement_enrollment_types() %},
+        settled_year.UPDATED_BENCHMARK_{{ enrollment_type | upper }}
+                                                            as SETTLED_UPDATED_BENCHMARK_{{ enrollment_type | upper }}
+        {%- endfor %}
+    from projection
+    left join (
+        select
+            ACO_ID,
+            PERFORMANCE_YEAR,
+            CAP_FACTOR
+        from {{ ref('fact_benchmark_aco_quarter') }}
+        where IS_CURRENT_PROJECTION
+    ) as cap_factors
+        on cap_factors.ACO_ID = projection.ACO_ID
+        and cap_factors.PERFORMANCE_YEAR = projection.PERFORMANCE_YEAR
+    left join {{ ref('fct_settlement') }} as settled_year
+        on settled_year.ACO_ID = projection.ACO_ID
+        and settled_year.PERFORMANCE_YEAR = projection.PERFORMANCE_YEAR
 
 ),
 
@@ -151,45 +188,104 @@ enrollment_type_rates as (
 ),
 
 -- [C] at BY3 by enrollment type, from the projection's benchmark delivery.
-by3_scores_ranked as (
-
-    select
-        scores.ACO_ID,
-        scores.PERFORMANCE_YEAR,
-        scores.ENROLLMENT_TYPE,
-        scores.ACO_RISK_SCORE,
-        row_number() over (
-            partition by scores.ACO_ID, scores.PERFORMANCE_YEAR, scores.ENROLLMENT_TYPE
-            order by scores.FILE_DATE desc nulls last, scores.FILE_PATH desc
-        )                                                   as SCORE_RANK
-    from {{ ref('int_benchmark_risk_scores') }} as scores
-    inner join projection
-        on projection.ACO_ID = scores.ACO_ID
-        and projection.PERFORMANCE_YEAR = scores.PERFORMANCE_YEAR
-        and projection.BENCHMARK_SUBMISSION_ID = scores.SUBMISSION_ID
-    where scores.BY_LABEL = 'BY3'
-
-),
-
 by3_scores as (
-
-    select *
-    from by3_scores_ranked
-    where SCORE_RANK = 1
-
-),
-
--- The year's cap factor, from the ACO-quarter fact's row for the same
--- projection. The factor is NULL where a type had no scored members, and
--- the capped rate is then NULL rather than uncapped.
-cap_factors as (
 
     select
         ACO_ID,
         PERFORMANCE_YEAR,
-        CAP_FACTOR
-    from {{ ref('fact_benchmark_aco_quarter') }}
-    where IS_CURRENT_PROJECTION
+        ENROLLMENT_TYPE,
+        ACO_RISK_SCORE
+    from (
+        select
+            scores.ACO_ID,
+            scores.PERFORMANCE_YEAR,
+            scores.ENROLLMENT_TYPE,
+            scores.ACO_RISK_SCORE,
+            row_number() over (
+                partition by scores.ACO_ID, scores.PERFORMANCE_YEAR, scores.ENROLLMENT_TYPE
+                order by scores.FILE_DATE desc nulls last, scores.FILE_PATH desc
+            )                                               as SCORE_RANK
+        from {{ ref('int_benchmark_risk_scores') }} as scores
+        inner join projection
+            on projection.ACO_ID = scores.ACO_ID
+            and projection.PERFORMANCE_YEAR = scores.PERFORMANCE_YEAR
+            and projection.BENCHMARK_SUBMISSION_ID = scores.SUBMISSION_ID
+        where scores.BY_LABEL = 'BY3'
+    ) as ranked
+    where SCORE_RANK = 1
+
+),
+
+-- Combine the two small per-type lookup tables into a single broadcast join.
+type_benchmark as (
+
+    select
+        coalesce(enrollment_type_rates.ACO_ID, by3_scores.ACO_ID)
+                                                            as ACO_ID,
+        coalesce(enrollment_type_rates.PERFORMANCE_YEAR, by3_scores.PERFORMANCE_YEAR)
+                                                            as PERFORMANCE_YEAR,
+        coalesce(enrollment_type_rates.ENROLLMENT_TYPE, by3_scores.ENROLLMENT_TYPE)
+                                                            as ENROLLMENT_TYPE,
+        {{ to_double('enrollment_type_rates.PROJECTED_UPDATED_BENCHMARK_EXPENDITURE_PMPM') }}
+                                                            as ENROLLMENT_TYPE_BENCHMARK_PMPM,
+        by3_scores.ACO_RISK_SCORE                           as BY3_ENROLLMENT_TYPE_RISK_SCORE
+    from enrollment_type_rates
+    full outer join by3_scores
+        on by3_scores.ACO_ID = enrollment_type_rates.ACO_ID
+        and by3_scores.PERFORMANCE_YEAR = enrollment_type_rates.PERFORMANCE_YEAR
+        and by3_scores.ENROLLMENT_TYPE = enrollment_type_rates.ENROLLMENT_TYPE
+
+),
+
+-- One settlement row per person-month (TUVA-162). Rank and filter to rank 1
+-- before joining int_settlement_risk_ratio so duplicate MBI rows are discarded
+-- before the join and safe_divide.
+settlement_deduped as (
+
+    select
+        ACO_ID,
+        PERFORMANCE_YEAR,
+        PERSON_ID,
+        YEAR_MONTH,
+        ENROLLMENT_TYPE,
+        RISK_SCORE
+    from (
+        select
+            ACO_ID,
+            PERFORMANCE_YEAR,
+            PERSON_ID,
+            YEAR_MONTH,
+            ENROLLMENT_TYPE,
+            RISK_SCORE,
+            row_number() over (
+                partition by PERSON_ID, YEAR_MONTH
+                order by
+                    case when MBI_CROSSWALK_SOURCE = 'direct' then 0 else 1 end,
+                    ACO_ID,
+                    BENE_MBI_ID
+            )                                               as SETTLEMENT_RANK
+        from {{ ref('int_settlement_member_month_risk') }}
+        where PERSON_ID is not null
+    ) as ranked
+    where SETTLEMENT_RANK = 1
+
+),
+
+settlement as (
+
+    select
+        settlement_deduped.PERSON_ID,
+        settlement_deduped.YEAR_MONTH,
+        settlement_deduped.ENROLLMENT_TYPE                  as SETTLEMENT_ENROLLMENT_TYPE,
+        settlement_deduped.RISK_SCORE                       as SETTLEMENT_RISK_SCORE,
+        {{ safe_divide('settlement_deduped.RISK_SCORE', 'settlement_ratio.BY3_CMS_HCC_RISK_SCORE') }}
+                                                            as SETTLEMENT_RISK_RATIO,
+        settlement_ratio.FINAL_RISK_RATIO                   as SETTLEMENT_FINAL_RISK_RATIO
+    from settlement_deduped
+    left join {{ ref('int_settlement_risk_ratio') }} as settlement_ratio
+        on settlement_ratio.ACO_ID = settlement_deduped.ACO_ID
+        and settlement_ratio.PERFORMANCE_YEAR = settlement_deduped.PERFORMANCE_YEAR
+        and settlement_ratio.ENROLLMENT_TYPE = settlement_deduped.ENROLLMENT_TYPE
 
 ),
 
@@ -203,32 +299,42 @@ rates as (
         member_months.PATIENT_SOURCE_KEY                    as PATIENT_SOURCE_KEY,
         member_months.YEAR_MONTH                            as YEAR_MONTH,
         member_months.PERFORMANCE_YEAR                      as PERFORMANCE_YEAR,
-        projection.ACO_ID                                   as ACO_ID,
+        year_benchmark.ACO_ID                               as ACO_ID,
         coalesce(member_risk.IS_ASSIGNED, false)            as IS_ASSIGNED,
         member_risk.ENROLLMENT_TYPE                         as ENROLLMENT_TYPE,
         member_risk.ENROLLMENT_TYPE_SOURCE                  as ENROLLMENT_TYPE_SOURCE,
         member_risk.RISK_SCORE                              as RISK_SCORE,
         member_risk.RISK_SCORE_SOURCE                       as RISK_SCORE_SOURCE,
-        by3_scores.ACO_RISK_SCORE                           as BY3_ENROLLMENT_TYPE_RISK_SCORE,
+        type_benchmark.BY3_ENROLLMENT_TYPE_RISK_SCORE       as BY3_ENROLLMENT_TYPE_RISK_SCORE,
 
-        {{ safe_divide('member_risk.RISK_SCORE', 'by3_scores.ACO_RISK_SCORE') }}
+        {{ safe_divide('member_risk.RISK_SCORE', 'type_benchmark.BY3_ENROLLMENT_TYPE_RISK_SCORE') }}
                                                             as RISK_RATIO,
 
-        {{ to_double('projection.MEAN_PROJECTED_UPDATED_BENCHMARK_PMPM') }}
-                                                            as FLAT_BENCHMARK_PMPM,
-        {{ to_double('enrollment_type_rates.PROJECTED_UPDATED_BENCHMARK_EXPENDITURE_PMPM') }}
-                                                            as ENROLLMENT_TYPE_BENCHMARK_PMPM,
-
-        cap_factors.CAP_FACTOR                              as CAP_FACTOR,
+        year_benchmark.FLAT_BENCHMARK_PMPM                  as FLAT_BENCHMARK_PMPM,
+        type_benchmark.ENROLLMENT_TYPE_BENCHMARK_PMPM       as ENROLLMENT_TYPE_BENCHMARK_PMPM,
+        year_benchmark.CAP_FACTOR                           as CAP_FACTOR,
 
         member_months.TOTAL_PAID                            as TOTAL_PAID,
         member_months.MEDICAL_PAID                          as MEDICAL_PAID,
-        projection.PERFORMANCE_YEAR is not null             as HAS_BENCHMARK,
-        projection.PERIOD                                   as BENCHMARK_PERIOD,
-        projection.QUARTER_NUM                              as BENCHMARK_QUARTER_NUM,
-        projection.BENCHMARK_SUBMISSION_ID                  as BENCHMARK_SUBMISSION_ID,
-        projection.QUARTERLY_SUBMISSION_ID                  as QUARTERLY_SUBMISSION_ID,
-        projection.IS_AGREEMENT_DEFAULTED                   as IS_AGREEMENT_DEFAULTED
+        year_benchmark.PERFORMANCE_YEAR is not null         as HAS_BENCHMARK,
+        year_benchmark.PERIOD                               as BENCHMARK_PERIOD,
+        year_benchmark.QUARTER_NUM                          as BENCHMARK_QUARTER_NUM,
+        year_benchmark.BENCHMARK_SUBMISSION_ID              as BENCHMARK_SUBMISSION_ID,
+        year_benchmark.QUARTERLY_SUBMISSION_ID              as QUARTERLY_SUBMISSION_ID,
+        year_benchmark.IS_AGREEMENT_DEFAULTED               as IS_AGREEMENT_DEFAULTED,
+
+        {#- the settlement view beside the projection (TUVA-162) -#}
+        settlement.SETTLEMENT_ENROLLMENT_TYPE               as SETTLEMENT_ENROLLMENT_TYPE,
+        settlement.SETTLEMENT_RISK_SCORE                    as SETTLEMENT_RISK_SCORE,
+        settlement.SETTLEMENT_RISK_RATIO                    as SETTLEMENT_RISK_RATIO,
+        settlement.SETTLEMENT_FINAL_RISK_RATIO              as SETTLEMENT_FINAL_RISK_RATIO,
+
+        {#- CMS's settled benchmark beside the projection's rates (TUVA-160) -#}
+        coalesce(year_benchmark.IS_SETTLED, false)          as IS_SETTLED,
+        year_benchmark.SETTLEMENT_SUBMISSION_ID             as SETTLEMENT_SUBMISSION_ID,
+        year_benchmark.SETTLEMENT_FLAT_BENCHMARK_PMPM       as SETTLEMENT_FLAT_BENCHMARK_PMPM,
+        {{ to_double(settlement_field_at_type('year_benchmark', 'SETTLED_UPDATED_BENCHMARK', 'settlement.SETTLEMENT_ENROLLMENT_TYPE')) }}
+            / {{ to_double(12) }}                           as SETTLEMENT_ENROLLMENT_TYPE_BENCHMARK_PMPM
 
     from member_months
 
@@ -237,108 +343,40 @@ rates as (
         and member_risk.DATA_SOURCE = member_months.DATA_SOURCE
         and member_risk.YEAR_MONTH = member_months.YEAR_MONTH
 
-    left join projection
-        on projection.PERFORMANCE_YEAR = member_months.PERFORMANCE_YEAR
+    left join year_benchmark
+        on year_benchmark.PERFORMANCE_YEAR = member_months.PERFORMANCE_YEAR
 
-    left join enrollment_type_rates
-        on enrollment_type_rates.ACO_ID = projection.ACO_ID
-        and enrollment_type_rates.PERFORMANCE_YEAR = projection.PERFORMANCE_YEAR
-        and enrollment_type_rates.ENROLLMENT_TYPE = member_risk.ENROLLMENT_TYPE
+    left join type_benchmark
+        on type_benchmark.ACO_ID = year_benchmark.ACO_ID
+        and type_benchmark.PERFORMANCE_YEAR = year_benchmark.PERFORMANCE_YEAR
+        and type_benchmark.ENROLLMENT_TYPE = member_risk.ENROLLMENT_TYPE
 
-    left join by3_scores
-        on by3_scores.ACO_ID = projection.ACO_ID
-        and by3_scores.PERFORMANCE_YEAR = projection.PERFORMANCE_YEAR
-        and by3_scores.ENROLLMENT_TYPE = member_risk.ENROLLMENT_TYPE
-
-    left join cap_factors
-        on cap_factors.ACO_ID = projection.ACO_ID
-        and cap_factors.PERFORMANCE_YEAR = projection.PERFORMANCE_YEAR
+    left join settlement
+        on settlement.PERSON_ID = member_months.PERSON_ID
+        and settlement.YEAR_MONTH = member_months.YEAR_MONTH
 
 ),
 
-adjusted as (
+benchmarked as (
 
     select
         rates.*,
-
         {#- type rate x (score / BY3 [C]), uncapped -#}
-        ENROLLMENT_TYPE_BENCHMARK_PMPM * RISK_RATIO         as RISK_ADJUSTED_BENCHMARK_PMPM
-
-    from rates
-
-),
-
--- One settlement row per person-month (TUVA-162).
-settlement_ranked as (
-
-    select
-        settlement_months.PERSON_ID,
-        settlement_months.YEAR_MONTH,
-        settlement_months.ENROLLMENT_TYPE                   as SETTLEMENT_ENROLLMENT_TYPE,
-        settlement_months.RISK_SCORE                        as SETTLEMENT_RISK_SCORE,
-        {{ safe_divide('settlement_months.RISK_SCORE', 'settlement_ratio.BY3_CMS_HCC_RISK_SCORE') }}
-                                                            as SETTLEMENT_RISK_RATIO,
-        settlement_ratio.FINAL_RISK_RATIO                   as SETTLEMENT_FINAL_RISK_RATIO,
-        row_number() over (
-            partition by settlement_months.PERSON_ID, settlement_months.YEAR_MONTH
-            order by
-                case when settlement_months.MBI_CROSSWALK_SOURCE = 'direct' then 0 else 1 end,
-                settlement_months.ACO_ID,
-                settlement_months.BENE_MBI_ID
-        )                                                   as SETTLEMENT_RANK
-    from {{ ref('int_settlement_member_month_risk') }} as settlement_months
-    left join {{ ref('int_settlement_risk_ratio') }} as settlement_ratio
-        on settlement_ratio.ACO_ID = settlement_months.ACO_ID
-        and settlement_ratio.PERFORMANCE_YEAR = settlement_months.PERFORMANCE_YEAR
-        and settlement_ratio.ENROLLMENT_TYPE = settlement_months.ENROLLMENT_TYPE
-    where settlement_months.PERSON_ID is not null
-
-),
-
-settlement as (
-
-    select *
-    from settlement_ranked
-    where SETTLEMENT_RANK = 1
-
-),
-
--- CMS's settled result for the ACO and year (TUVA-160): one row per ACO
--- and performance year. Renamed on the way in, so the final select's bare
--- column names stay unambiguous.
-settled_year as (
-
-    select
-        ACO_ID                                              as SETTLED_ACO_ID,
-        PERFORMANCE_YEAR                                    as SETTLED_PERFORMANCE_YEAR,
-        SUBMISSION_ID                                       as SETTLED_SUBMISSION_ID,
-        UPDATED_BENCHMARK                                   as SETTLED_UPDATED_BENCHMARK
-        {%- for enrollment_type in settlement_enrollment_types() %},
-        UPDATED_BENCHMARK_{{ enrollment_type | upper }}{{ ' ' * (34 - enrollment_type | length) }}as SETTLED_UPDATED_BENCHMARK_{{ enrollment_type | upper }}
-        {%- endfor %}
-    from {{ ref('fct_settlement') }}
-
-),
-
-capped as (
-
-    select
-        adjusted.*,
-
+        ENROLLMENT_TYPE_BENCHMARK_PMPM * RISK_RATIO         as RISK_ADJUSTED_BENCHMARK_PMPM,
         {#- the uncapped rate x the year's cap factor -#}
-        RISK_ADJUSTED_BENCHMARK_PMPM * CAP_FACTOR           as RISK_ADJUSTED_BENCHMARK_PMPM_CAPPED
-
-    from adjusted
+        (ENROLLMENT_TYPE_BENCHMARK_PMPM * RISK_RATIO) * CAP_FACTOR
+                                                            as RISK_ADJUSTED_BENCHMARK_PMPM_CAPPED
+    from rates
 
 )
 
 select
     MEMBER_MONTH_ID,
     MEMBER_MONTH_SK,
-    capped.PERSON_ID                                        as PERSON_ID,
+    PERSON_ID,
     DATA_SOURCE,
     PATIENT_SOURCE_KEY,
-    capped.YEAR_MONTH                                       as YEAR_MONTH,
+    YEAR_MONTH,
     PERFORMANCE_YEAR,
     ACO_ID,
     IS_ASSIGNED,
@@ -371,29 +409,13 @@ select
     BENCHMARK_SUBMISSION_ID,
     QUARTERLY_SUBMISSION_ID,
     IS_AGREEMENT_DEFAULTED,
+    SETTLEMENT_ENROLLMENT_TYPE,
+    SETTLEMENT_RISK_SCORE,
+    SETTLEMENT_RISK_RATIO,
+    SETTLEMENT_FINAL_RISK_RATIO,
+    IS_SETTLED,
+    SETTLEMENT_SUBMISSION_ID,
+    SETTLEMENT_FLAT_BENCHMARK_PMPM,
+    SETTLEMENT_ENROLLMENT_TYPE_BENCHMARK_PMPM
 
-    {#- the settlement view beside the projection (TUVA-162) -#}
-    settlement.SETTLEMENT_ENROLLMENT_TYPE                   as SETTLEMENT_ENROLLMENT_TYPE,
-    settlement.SETTLEMENT_RISK_SCORE                        as SETTLEMENT_RISK_SCORE,
-    settlement.SETTLEMENT_RISK_RATIO                        as SETTLEMENT_RISK_RATIO,
-    settlement.SETTLEMENT_FINAL_RISK_RATIO                  as SETTLEMENT_FINAL_RISK_RATIO,
-
-    {#- CMS's settled benchmark beside the projection's rates (TUVA-160):
-        Table 2 [I] / 12 beside the flat rate, and the [G] of the month's
-        settlement type / 12 beside the type rate. NULL in a year not
-        settled; the type rate is also NULL on a month the settlement
-        population does not cover. -#}
-    settled_year.SETTLED_ACO_ID is not null                 as IS_SETTLED,
-    settled_year.SETTLED_SUBMISSION_ID                      as SETTLEMENT_SUBMISSION_ID,
-    {{ to_double('settled_year.SETTLED_UPDATED_BENCHMARK') }} / {{ to_double(12) }}
-                                                            as SETTLEMENT_FLAT_BENCHMARK_PMPM,
-    {{ to_double(settlement_field_at_type('settled_year', 'SETTLED_UPDATED_BENCHMARK', 'settlement.SETTLEMENT_ENROLLMENT_TYPE')) }}
-        / {{ to_double(12) }}                               as SETTLEMENT_ENROLLMENT_TYPE_BENCHMARK_PMPM
-
-from capped
-left join settlement
-    on settlement.PERSON_ID = capped.PERSON_ID
-    and settlement.YEAR_MONTH = capped.YEAR_MONTH
-left join settled_year
-    on settled_year.SETTLED_ACO_ID = capped.ACO_ID
-    and settled_year.SETTLED_PERFORMANCE_YEAR = capped.PERFORMANCE_YEAR
+from benchmarked

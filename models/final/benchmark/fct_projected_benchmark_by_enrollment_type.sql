@@ -141,9 +141,10 @@ spine as (
 ),
 
 {#- ------------------------------------------------------------------------
-    The eleven measured inputs, one flat predicate each. Nothing is aggregated
-    and nothing is ranked here: the intermediate models have already done both,
-    and each of these returns at most one row per join key.
+    The measured inputs from the intermediate models: each CTE returns at
+    most one row per workbook and join key. Grouping regional_inputs on
+    FILE_PATH keeps a duplicate-submission collision loud instead of masking
+    it across files.
 ------------------------------------------------------------------------- -#}
 
 national_base_candidates as (
@@ -277,67 +278,29 @@ national_current as (
 
 ),
 
-regional_base as (
+regional_inputs as (
 
-    {#- [D] Regional expenditures, benchmark year 3 column of QEXPU Table 2. -#}
+    {#- [D], [E], [G], [H] from QEXPU Table 2 in a single scan: benchmark year 3
+        regional expenditures plus the latest reported quarter's regional
+        expenditures and national/regional weights. -#}
     select
-        ACO_ID              as ACO_ID,
-        PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
-        PERIOD              as PERIOD,
-        SUBMISSION_ID       as SUBMISSION_ID,
-        ENROLLMENT_TYPE     as ENROLLMENT_TYPE,
-        VALUE_NUMERIC       as VALUE_NUMERIC
+        ACO_ID                                                              as ACO_ID,
+        PERFORMANCE_YEAR                                                    as PERFORMANCE_YEAR,
+        PERIOD                                                              as PERIOD,
+        SUBMISSION_ID                                                       as SUBMISSION_ID,
+        ENROLLMENT_TYPE                                                     as ENROLLMENT_TYPE,
+        max(case when METRIC = 'regional_expenditure' and PERIOD_TYPE = 'benchmark_year_3'
+                 then VALUE_NUMERIC end)                                    as REGIONAL_BASE_EXPENDITURE_PER_CAPITA,
+        max(case when METRIC = 'regional_expenditure' and IS_LATEST_QUARTER
+                 then VALUE_NUMERIC end)                                    as REGIONAL_CURRENT_EXPENDITURE_PER_CAPITA,
+        max(case when METRIC = 'national_weight' and IS_LATEST_QUARTER
+                 then VALUE_NUMERIC end)                                    as NATIONAL_WEIGHT,
+        max(case when METRIC = 'regional_weight' and IS_LATEST_QUARTER
+                 then VALUE_NUMERIC end)                                    as REGIONAL_WEIGHT
     from {{ ref('int_expenditures_regional') }}
-    where METRIC = 'regional_expenditure'
-      and PERIOD_TYPE = 'benchmark_year_3'
-
-),
-
-regional_current as (
-
-    {#- [E] Regional expenditures, latest quarter column CMS has populated. -#}
-    select
-        ACO_ID              as ACO_ID,
-        PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
-        PERIOD              as PERIOD,
-        SUBMISSION_ID       as SUBMISSION_ID,
-        ENROLLMENT_TYPE     as ENROLLMENT_TYPE,
-        VALUE_NUMERIC       as VALUE_NUMERIC
-    from {{ ref('int_expenditures_regional') }}
-    where METRIC = 'regional_expenditure'
-      and IS_LATEST_QUARTER
-
-),
-
-national_weight as (
-
-    {#- [G] -#}
-    select
-        ACO_ID              as ACO_ID,
-        PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
-        PERIOD              as PERIOD,
-        SUBMISSION_ID       as SUBMISSION_ID,
-        ENROLLMENT_TYPE     as ENROLLMENT_TYPE,
-        VALUE_NUMERIC       as VALUE_NUMERIC
-    from {{ ref('int_expenditures_regional') }}
-    where METRIC = 'national_weight'
-      and IS_LATEST_QUARTER
-
-),
-
-regional_weight as (
-
-    {#- [H] -#}
-    select
-        ACO_ID              as ACO_ID,
-        PERFORMANCE_YEAR    as PERFORMANCE_YEAR,
-        PERIOD              as PERIOD,
-        SUBMISSION_ID       as SUBMISSION_ID,
-        ENROLLMENT_TYPE     as ENROLLMENT_TYPE,
-        VALUE_NUMERIC       as VALUE_NUMERIC
-    from {{ ref('int_expenditures_regional') }}
-    where METRIC = 'regional_weight'
-      and IS_LATEST_QUARTER
+    where (METRIC = 'regional_expenditure' and PERIOD_TYPE = 'benchmark_year_3')
+       or (IS_LATEST_QUARTER and METRIC in ('regional_expenditure', 'national_weight', 'regional_weight'))
+    group by ACO_ID, PERFORMANCE_YEAR, PERIOD, SUBMISSION_ID, FILE_PATH, ENROLLMENT_TYPE
 
 ),
 
@@ -412,10 +375,12 @@ inputs as (
 
         national_base.VALUE_NUMERIC                     as NATIONAL_BASE_EXPENDITURE_PER_CAPITA,
         national_current.VALUE_NUMERIC                  as NATIONAL_CURRENT_EXPENDITURE_PER_CAPITA,
-        regional_base.VALUE_NUMERIC                     as REGIONAL_BASE_EXPENDITURE_PER_CAPITA,
-        regional_current.VALUE_NUMERIC                  as REGIONAL_CURRENT_EXPENDITURE_PER_CAPITA,
-        national_weight.VALUE_NUMERIC                   as NATIONAL_WEIGHT,
-        regional_weight.VALUE_NUMERIC                   as REGIONAL_WEIGHT,
+        regional_inputs.REGIONAL_BASE_EXPENDITURE_PER_CAPITA
+                                                        as REGIONAL_BASE_EXPENDITURE_PER_CAPITA,
+        regional_inputs.REGIONAL_CURRENT_EXPENDITURE_PER_CAPITA
+                                                        as REGIONAL_CURRENT_EXPENDITURE_PER_CAPITA,
+        regional_inputs.NATIONAL_WEIGHT                 as NATIONAL_WEIGHT,
+        regional_inputs.REGIONAL_WEIGHT                 as REGIONAL_WEIGHT,
         accountable_care_prospective_trend.VALUE_NUMERIC
                                                         as ACCOUNTABLE_CARE_PROSPECTIVE_TREND,
         historical_benchmark.VALUE_NUMERIC              as HISTORICAL_BENCHMARK_EXPENDITURE,
@@ -442,33 +407,12 @@ inputs as (
        and spine.QUARTERLY_SUBMISSION_ID = national_current.SUBMISSION_ID
        and spine.ENROLLMENT_TYPE = national_current.ENROLLMENT_TYPE
 
-    left join regional_base
-        on spine.ACO_ID = regional_base.ACO_ID
-       and spine.PERFORMANCE_YEAR = regional_base.PERFORMANCE_YEAR
-       and spine.PERIOD = regional_base.PERIOD
-       and spine.QUARTERLY_SUBMISSION_ID = regional_base.SUBMISSION_ID
-       and spine.ENROLLMENT_TYPE = regional_base.ENROLLMENT_TYPE
-
-    left join regional_current
-        on spine.ACO_ID = regional_current.ACO_ID
-       and spine.PERFORMANCE_YEAR = regional_current.PERFORMANCE_YEAR
-       and spine.PERIOD = regional_current.PERIOD
-       and spine.QUARTERLY_SUBMISSION_ID = regional_current.SUBMISSION_ID
-       and spine.ENROLLMENT_TYPE = regional_current.ENROLLMENT_TYPE
-
-    left join national_weight
-        on spine.ACO_ID = national_weight.ACO_ID
-       and spine.PERFORMANCE_YEAR = national_weight.PERFORMANCE_YEAR
-       and spine.PERIOD = national_weight.PERIOD
-       and spine.QUARTERLY_SUBMISSION_ID = national_weight.SUBMISSION_ID
-       and spine.ENROLLMENT_TYPE = national_weight.ENROLLMENT_TYPE
-
-    left join regional_weight
-        on spine.ACO_ID = regional_weight.ACO_ID
-       and spine.PERFORMANCE_YEAR = regional_weight.PERFORMANCE_YEAR
-       and spine.PERIOD = regional_weight.PERIOD
-       and spine.QUARTERLY_SUBMISSION_ID = regional_weight.SUBMISSION_ID
-       and spine.ENROLLMENT_TYPE = regional_weight.ENROLLMENT_TYPE
+    left join regional_inputs
+        on spine.ACO_ID = regional_inputs.ACO_ID
+       and spine.PERFORMANCE_YEAR = regional_inputs.PERFORMANCE_YEAR
+       and spine.PERIOD = regional_inputs.PERIOD
+       and spine.QUARTERLY_SUBMISSION_ID = regional_inputs.SUBMISSION_ID
+       and spine.ENROLLMENT_TYPE = regional_inputs.ENROLLMENT_TYPE
 
     left join accountable_care_prospective_trend
         on spine.ACO_ID = accountable_care_prospective_trend.ACO_ID
